@@ -132,3 +132,80 @@ class ExpenseTrackerTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class BudgetTests(unittest.TestCase):
+    def setUp(self):
+        fd, self.path = tempfile.mkstemp(suffix=".json")
+        os.close(fd)
+        os.remove(self.path)
+        self.tracker = ExpenseTracker(self.path)
+
+    def tearDown(self):
+        if os.path.exists(self.path):
+            os.remove(self.path)
+
+    def test_budget_status_tracks_spending(self):
+        self.tracker.set_budget("Food", 5000)
+        self.tracker.add(1200, "Food", "Groceries", on=date(2026, 11, 5))
+        self.tracker.add(800, "Food", "Lunch", on=date(2026, 11, 6))
+        (row,) = self.tracker.budget_status("2026-11")
+        self.assertEqual(row["category"], "Food")
+        self.assertEqual(row["budget"], 5000)
+        self.assertEqual(row["spent"], 2000)
+        self.assertEqual(row["remaining"], 3000)
+        self.assertFalse(row["over"])
+
+    def test_budget_flags_overspend(self):
+        self.tracker.set_budget("Food", 1000)
+        self.tracker.add(1500, "Food", "Eid", on=date(2026, 11, 5))
+        (row,) = self.tracker.budget_status("2026-11")
+        self.assertTrue(row["over"])
+        self.assertEqual(row["remaining"], -500)
+
+    def test_budget_status_is_per_month(self):
+        self.tracker.set_budget("Food", 1000)
+        self.tracker.add(900, "Food", "Nov", on=date(2026, 11, 5))
+        self.tracker.add(900, "Food", "Dec", on=date(2026, 12, 5))
+        (nov,) = self.tracker.budget_status("2026-11")
+        (dec,) = self.tracker.budget_status("2026-12")
+        self.assertEqual(nov["spent"], 900)
+        self.assertEqual(dec["spent"], 900)
+        self.assertFalse(nov["over"])
+        self.assertFalse(dec["over"])
+
+    def test_budgets_persist_across_reload(self):
+        self.tracker.set_budget("Transport", 2000)
+        fresh = ExpenseTracker(self.path)
+        self.assertEqual(fresh.budgets, {"Transport": 2000})
+        self.assertEqual(fresh.budget_status()[0]["category"], "Transport")
+
+    def test_old_plain_list_file_loads_with_no_budgets(self):
+        with open(self.path, "w", encoding="utf-8") as fh:
+            fh.write('[{"amount": 100, "category": "Food", "note": "", "date": "2026-11-01"}]')
+        fresh = ExpenseTracker(self.path)
+        self.assertEqual(len(fresh.list_all()), 1)
+        self.assertEqual(fresh.budgets, {})
+        self.assertEqual(fresh.budget_status("2026-11"), [])
+
+    def test_set_budget_rejects_bad_values(self):
+        with self.assertRaises(ValueError):
+            self.tracker.set_budget("Food", 0)
+        with self.assertRaises(ValueError):
+            self.tracker.set_budget("Food", -50)
+        with self.assertRaises(ValueError):
+            self.tracker.set_budget("Food", "lots")
+        with self.assertRaises(ValueError):
+            self.tracker.set_budget("", 100)
+        self.assertEqual(self.tracker.budgets, {})
+
+    def test_remove_budget(self):
+        self.tracker.set_budget("Food", 1000)
+        self.assertTrue(self.tracker.remove_budget("Food"))
+        self.assertFalse(self.tracker.remove_budget("Food"))
+        self.assertEqual(self.tracker.budget_status("2026-11"), [])
+
+    def test_budget_status_rejects_a_bad_month(self):
+        self.tracker.set_budget("Food", 1000)
+        with self.assertRaises(ValueError):
+            self.tracker.budget_status("2026-13")

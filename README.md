@@ -27,6 +27,10 @@ python expense_tracker.py monthly
 # Export expenses to CSV (header: date,amount,category,note)
 python expense_tracker.py export expenses.csv
 python expense_tracker.py export nov.csv 2026-11   # one month only
+python expense_tracker.py budget set Food 5000  # cap Food at Rs 5,000 a month
+python expense_tracker.py budget               # spent vs budget, current month
+python expense_tracker.py budget show 2026-11  # spent vs budget, one month
+python expense_tracker.py budget remove Food
 
 # Use a different storage file
 python expense_tracker.py --file my-expenses.json list

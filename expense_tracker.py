@@ -8,6 +8,10 @@ Usage:
     python expense_tracker.py monthly
     python expense_tracker.py export expenses.csv
     python expense_tracker.py export nov.csv 2026-11
+    python expense_tracker.py budget set Food 5000
+    python expense_tracker.py budget
+    python expense_tracker.py budget show 2026-11
+    python expense_tracker.py budget remove Food
 """
 import argparse
 import csv
@@ -23,21 +27,35 @@ class ExpenseTracker:
 
     def __init__(self, storage_path="expenses.json"):
         self.storage_path = storage_path
-        self.expenses = self._load()
+        self.expenses, self.budgets = self._load()
 
     def _load(self):
+        """Return (expenses, budgets).
+
+        Storage holds {"expenses": [...], "budgets": {category: amount}}.
+        Files written before budgets existed hold a plain expense list
+        and load with no budgets.
+        """
         if not os.path.exists(self.storage_path):
-            return []
+            return [], {}
         with open(self.storage_path, "r", encoding="utf-8") as fh:
             try:
                 data = json.load(fh)
             except json.JSONDecodeError:
-                return []
-        return data if isinstance(data, list) else []
+                return [], {}
+        if isinstance(data, list):
+            return data, {}
+        if isinstance(data, dict):
+            expenses = data.get("expenses", [])
+            budgets = data.get("budgets", {})
+            if not isinstance(expenses, list) or not isinstance(budgets, dict):
+                return [], {}
+            return expenses, budgets
+        return [], {}
 
     def _save(self):
         with open(self.storage_path, "w", encoding="utf-8") as fh:
-            json.dump(self.expenses, fh, indent=2)
+            json.dump({"expenses": self.expenses, "budgets": self.budgets}, fh, indent=2)
 
     def add(self, amount, category, note="", on=None):
         try:
@@ -92,6 +110,54 @@ class ExpenseTracker:
             "by_category": by_category,
         }
 
+    def set_budget(self, category, amount):
+        """Set a monthly spending cap for one category. Returns the cap."""
+        try:
+            amount = round(float(amount), 2)
+        except (TypeError, ValueError):
+            raise ValueError("Budget must be a number.")
+        if amount <= 0:
+            raise ValueError("Budget must be greater than zero.")
+        if not category or not str(category).strip():
+            raise ValueError("Category is required.")
+        category = str(category).strip()
+        self.budgets[category] = amount
+        self._save()
+        return amount
+
+    def remove_budget(self, category):
+        """Drop a category's budget. Returns True when one existed."""
+        if category in self.budgets:
+            del self.budgets[category]
+            self._save()
+            return True
+        return False
+
+    def budget_status(self, month=None):
+        """Spending against every budget for one month ("YYYY-MM").
+
+        Returns [{"category", "budget", "spent", "remaining", "over"}],
+        sorted by category. "remaining" goes negative when over budget.
+        """
+        if month is None:
+            month = date.today().strftime("%Y-%m")
+        if not re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", str(month)):
+            raise ValueError("Month must be in YYYY-MM format, e.g. 2026-11.")
+        summary = self.monthly_summary(month)
+        spent = summary["by_category"]
+        status = []
+        for category in sorted(self.budgets):
+            budget = self.budgets[category]
+            used = round(spent.get(category, 0), 2)
+            status.append({
+                "category": category,
+                "budget": budget,
+                "spent": used,
+                "remaining": round(budget - used, 2),
+                "over": used > budget,
+            })
+        return status
+
     def export_csv(self, path, month=None):
         """Write expenses to a CSV file (header: date,amount,category,note).
 
@@ -128,6 +194,17 @@ def main(argv=None):
     p_monthly.add_argument("month", nargs="?", default=None,
                            help="Month as YYYY-MM; defaults to the current month.")
 
+    p_budget = sub.add_parser("budget", help="Monthly budgets per category.")
+    budget_sub = p_budget.add_subparsers(dest="budget_command")
+    p_bset = budget_sub.add_parser("set", help="Set a monthly budget for a category.")
+    p_bset.add_argument("category")
+    p_bset.add_argument("amount", type=float)
+    p_bremove = budget_sub.add_parser("remove", help="Remove a category's budget.")
+    p_bremove.add_argument("category")
+    p_bshow = budget_sub.add_parser("show", help="Show spending against budgets for a month.")
+    p_bshow.add_argument("month", nargs="?", default=None,
+                          help="Month as YYYY-MM (default: current month).")
+
     p_export = sub.add_parser("export", help="Export expenses to a CSV file.")
     p_export.add_argument("file", help="Path to write the CSV file to.")
     p_export.add_argument("month", nargs="?", default=None,
@@ -162,6 +239,35 @@ def main(argv=None):
               f"{result['count']} expense(s).")
         for category, amount in sorted(result["by_category"].items()):
             print(f"  {category:<15} {amount:.2f}")
+    elif args.command == "budget":
+        if args.budget_command == "set":
+            try:
+                amount = tracker.set_budget(args.category, args.amount)
+            except ValueError as exc:
+                print(f"Error: {exc}", file=sys.stderr)
+                return 1
+            print(f"Budget set: {args.category} — {amount:.2f} per month.")
+        elif args.budget_command == "remove":
+            if tracker.remove_budget(args.category):
+                print(f"Budget removed for {args.category}.")
+            else:
+                print(f"No budget set for {args.category}.")
+        else:
+            month = args.month if args.budget_command == "show" else None
+            try:
+                status = tracker.budget_status(month)
+            except ValueError as exc:
+                print(f"Error: {exc}", file=sys.stderr)
+                return 1
+            if not status:
+                print("No budgets set yet. Use: budget set <category> <amount>")
+            shown_month = month or date.today().strftime("%Y-%m")
+            for row in status:
+                flag = "OVER BUDGET" if row["over"] else f"{row['remaining']:.2f} left"
+                print(f"  {row['category']:<15} spent {row['spent']:>8.2f} / "
+                      f"{row['budget']:.2f}  {flag}")
+            if status:
+                print(f"Budgets for {shown_month}.")
     elif args.command == "export":
         try:
             count = tracker.export_csv(args.file, args.month)
