@@ -3,6 +3,7 @@
 Usage:
     python expense_tracker.py add 12.50 Food "Lunch"
     python expense_tracker.py list
+    python expense_tracker.py search lunch
     python expense_tracker.py summary
     python expense_tracker.py monthly 2026-11
     python expense_tracker.py monthly
@@ -78,6 +79,19 @@ class ExpenseTracker:
 
     def list_all(self):
         return list(self.expenses)
+
+    def search(self, query):
+        """Return expenses whose category or note contains query.
+
+        Matching is case-insensitive; results keep their stored order.
+        """
+        if not query or not str(query).strip():
+            raise ValueError("Search text is required.")
+        needle = str(query).strip().lower()
+        return [
+            e for e in self.expenses
+            if needle in e["category"].lower() or needle in e["note"].lower()
+        ]
 
     def total(self):
         return round(sum(e["amount"] for e in self.expenses), 2)
@@ -188,6 +202,9 @@ def main(argv=None):
     p_add.add_argument("note", nargs="?", default="")
 
     sub.add_parser("list", help="List all expenses.")
+
+    p_search = sub.add_parser("search", help="Search expenses by category or note text.")
+    p_search.add_argument("query", help="Text to look for (case-insensitive).")
     sub.add_parser("summary", help="Show totals overall and per category.")
 
     p_monthly = sub.add_parser("monthly", help="Show totals for one month (YYYY-MM).")
@@ -225,6 +242,19 @@ def main(argv=None):
             print("No expenses recorded yet.")
         for e in tracker.list_all():
             print(f"{e['date']}  {e['amount']:>8.2f}  {e['category']:<15} {e['note']}".rstrip())
+    elif args.command == "search":
+        try:
+            matches = tracker.search(args.query)
+        except ValueError as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            return 1
+        if not matches:
+            print(f"No expenses match '{args.query}'.")
+        for e in matches:
+            print(f"{e['date']}  {e['amount']:>8.2f}  {e['category']:<15} {e['note']}".rstrip())
+        if matches:
+            total = round(sum(e["amount"] for e in matches), 2)
+            print(f"{len(matches)} match(es), total {total:.2f}.")
     elif args.command == "summary":
         print(f"Total spent: {tracker.total():.2f} across {len(tracker.list_all())} expense(s).")
         for category, amount in sorted(tracker.total_by_category().items()):

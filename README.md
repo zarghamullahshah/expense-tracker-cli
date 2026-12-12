@@ -16,6 +16,9 @@ python expense_tracker.py add 3.20 Transport "Bus fare"
 # List everything
 python expense_tracker.py list
 
+# Search by category or note text (case-insensitive, shows a match total)
+python expense_tracker.py search lunch
+
 # Totals overall and per category
 python expense_tracker.py summary
 

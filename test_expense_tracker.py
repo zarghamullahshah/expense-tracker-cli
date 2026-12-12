@@ -34,6 +34,22 @@ class ExpenseTrackerTests(unittest.TestCase):
         self.tracker.add(5, "Transport")
         self.assertEqual(self.tracker.total_by_category(), {"Transport": 25, "Food": 5})
 
+    def test_search_matches_note_and_category_case_insensitively(self):
+        self.tracker.add(12.50, "Food", "Lunch with team", on=date(2026, 11, 3))
+        self.tracker.add(5.00, "Transport", "Bus fare", on=date(2026, 11, 10))
+        self.tracker.add(30.00, "food", "Groceries", on=date(2026, 11, 12))
+        self.assertEqual([e["note"] for e in self.tracker.search("LUNCH")],
+                         ["Lunch with team"])
+        self.assertEqual([e["note"] for e in self.tracker.search("food")],
+                         ["Lunch with team", "Groceries"])
+        self.assertEqual(self.tracker.search("cinema"), [])
+
+    def test_search_rejects_empty_query(self):
+        self.tracker.add(12.50, "Food", "Lunch")
+        for bad in ("", "   ", None):
+            with self.assertRaises(ValueError):
+                self.tracker.search(bad)
+
     def test_persists_to_disk(self):
         self.tracker.add(9.99, "Books")
         reloaded = ExpenseTracker(self.path)
